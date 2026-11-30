@@ -258,7 +258,7 @@ export function useBusinessObservables(app) {
    // Perform the syntactic parsing of an SHDL module `name` and all its submodules
    // Emit a list of their structures, the first element being the structure of the root module
    function shdlDocumentParsing$(user_uid, name, checked=[]) {
-      return userDocuments$({ user_uid, name }).pipe(
+      return userDocuments$({ user_uid, name, type: 'shdl' }).pipe(
          // parse root document
          map(documents => {
             const document = documents[0]
