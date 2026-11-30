@@ -597,15 +597,10 @@ function equipotentialValue(equipotentialIndex, dataArray, previousValueArray) {
             return true
          }
       }
-      if (equipotential.en !== undefined) {
-         //let enValue = equipotentialValue(equipotential.en, dataArray, previousValueArray)
-         let enValue = dataArray[equipotential.en]
-         if (enValue === false) {
-            // enable exists and is false -> return current value (no change)
-            return dataArray[equipotentialIndex]
-         }
+      if (equipotential.en !== undefined && dataArray[equipotential.en] !== true) {
+         return dataArray[equipotentialIndex]
       }
-      // no reset & no enable or enable true -> check clock tick
+      // Check for a rising edge when the register is enabled.
       let previousClkValue = previousValueArray[equipotential.clk]
       let currentClkValue = dataArray[equipotential.clk]
       if (previousClkValue === false && currentClkValue === true) {
