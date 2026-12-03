@@ -128,7 +128,7 @@
 
 
 <script setup>
-import { watch, onUnmounted, computed, ref } from 'vue'
+import { watch, onUnmounted, computed, ref, shallowRef, toRaw } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 
 import { parameterArity, parameterNameAtIndex } from '/src/lib/shdl/shdlUtilities.js'
@@ -168,8 +168,10 @@ const memoryMessage = ref('')
 const memoryError = ref(false)
 const memoryLoading = ref(false)
 const memoryInstances = computed(() => getMemoryInstances(module.value?.equipotentials ?? []))
-const previousValues = ref(null)
-const currentValues = ref(null)
+const displayedValues = shallowRef([])
+let previousValues = []
+let currentValues = []
+let nextValues = []
 
 const currentTime = ref((new Date()).toISOString())
 useIntervalFn(() => currentTime.value = (new Date()).toISOString(), 60000, { immediate: true }) // useIntervalFn automatically takes care of cleaning on dispose
@@ -249,8 +251,9 @@ const equipotentials = computed(() => {
 })
 
 function initializeEquipotentials(module) {
-   previousValues.value = module.equipotentials.map(_ => null)
-   currentValues.value = module.equipotentials.map(_ => null)
+   currentValues = toRaw(module.equipotentials).map(() => null)
+   previousValues = currentValues.slice()
+   nextValues = currentValues.slice()
 }
 
 const parameterGroups = computed(() => {
@@ -452,9 +455,9 @@ function inputOutputIconColor(signalGroup) {
 }
 
 function checkIcon(index, isInput) {
-   if (currentValues.value[index] === null) {
+   if (displayedValues.value[index] === null) {
       return isInput ? 'mdi-minus-box' : 'mdi-minus-circle'
-   } else if (currentValues.value[index]) {
+   } else if (displayedValues.value[index]) {
       return isInput ? 'mdi-checkbox-marked' : 'mdi-radiobox-marked'
    } else {
       return isInput ? 'mdi-checkbox-blank-outline' : 'mdi-radiobox-blank'
@@ -462,10 +465,10 @@ function checkIcon(index, isInput) {
 }
 
 function onIconClick(index) {
-   if (currentValues.value[index] === null) {
-      currentValues.value[index] = false
+   if (currentValues[index] === null) {
+      currentValues[index] = false
    } else {
-      currentValues.value[index] = !currentValues.value[index]
+      currentValues[index] = !currentValues[index]
    }
    let error = updateState()
    if (error) {
@@ -476,10 +479,10 @@ function onIconClick(index) {
 
 function clear(signalGroup) {
    if (!signalGroup.isInput) return
-   let first = currentValues.value[signalGroup.equipotentialIndexes[0]]
+   let first = currentValues[signalGroup.equipotentialIndexes[0]]
    let toggled = (first === null) ? false : (first ? null : true)
    signalGroup.equipotentialIndexes.forEach(function(index) {
-      currentValues.value[index] = toggled
+      currentValues[index] = toggled
    })
    // propagate changes
    let error = updateState()
@@ -492,68 +495,56 @@ function clear(signalGroup) {
 function updateState() {
    // TO IMPROVE : ALL EQUIPOTENTIALS ARE REEVALUATED AT EACH CYCLE
    // USE 'uses' ATTRIBUTE TO ONLY UPDATE WHEN NECESSARY
+   const signals = toRaw(equipotentials.value)
    let change = true
    let cycles = 0
    let error = ''
    while (change && cycles < 100) {
-      // evaluation cycle
       change = false
-      let nextValues = []
-      // plain loop is used because we need to break
-      for (let index = 0; index < equipotentials.value.length; index++) {
-         let equipotential = equipotentials.value[index]
-         if (equipotential === undefined) continue // alias empty slot
-         if (equipotential.isInput) continue
-         
-         let previousValue = currentValues.value[index]
-         let value = equipotentialValue(index, currentValues.value, previousValues.value)
-         change = change | (value != previousValue)
+      for (let index = 0; index < signals.length; index++) {
+         const signal = signals[index]
+         if (signal === undefined) continue // alias empty slot
+
+         const value = signal.isInput
+            ? currentValues[index]
+            : equipotentialValue(signal, index, currentValues, previousValues)
+         if (value !== currentValues[index]) change = true
          nextValues[index] = value
       }
-      // update dataArray all at once (not one by one) for the next evaluation cycle
-      for (let index = 0; index < equipotentials.value.length; index++) {
-         previousValues.value[index] = currentValues.value[index]
-         let equipotential = equipotentials.value[index]
-         if (equipotential === undefined) continue // alias empty slot
-         if (equipotential.isInput) continue
-         currentValues.value[index] = nextValues[index]
-      }
+      // Advance the buffers only after all signals have read the same cycle.
+      const reusableValues = previousValues
+      previousValues = currentValues
+      currentValues = nextValues
+      nextValues = reusableValues
       cycles += 1
    }
    // now that propagation has stabilized, check for tri-state short-circuits
    // plain loop is used because we need to break
-   for (let index = 0; index < equipotentials.value.length; index++) {
-      let equipotential = equipotentials.value[index]
+   for (let index = 0; index < signals.length; index++) {
+      let equipotential = signals[index]
       if (equipotential === undefined) continue // alias empty slot
       if (equipotential.type !== 'tri-state') continue
 
-      let outputEnableValues = equipotential.sources.map(source => currentValues.value[source.oeEquipotential])
+      let outputEnableValues = equipotential.sources.map(source => currentValues[source.oeEquipotential])
       let indexes = outputEnableValues.reduce((accu, value, index) => value === true ? [index].concat(accu) : accu, [])
       if (indexes.length > 1) {
          let conflicting_sources = indexes.map(index => equipotential.sources[index])
          let conflictNames = conflicting_sources.map(src => {
-            let srcText = equipotentials.value[src.srcEquipotential].name || "<anonymous equipotential>"
-            let oeText = equipotentials.value[src.oeEquipotential].name || "<anonymous equipotential>"
+            let srcText = signals[src.srcEquipotential].name || "<anonymous equipotential>"
+            let oeText = signals[src.oeEquipotential].name || "<anonymous equipotential>"
             return `${srcText}:${oeText}`
          })
          error = `*** short-circuit on ${equipotential.name} between: ${conflictNames.join(' and ')}`
          break
       }
    }
+   displayedValues.value = currentValues.slice()
    return error
 }
 
 // return false (0), true (1) or null (indeterminate or short-circuit)
-function equipotentialValue(equipotentialIndex, dataArray, previousValueArray) {
-   if (dataArray === null) return null
-   let equipotential = equipotentials.value[equipotentialIndex]
-   if (equipotential === undefined) {
-      equipotential = equipotential
-   }
-   if (equipotential.isInput) {
-      return dataArray[equipotentialIndex]
-
-   } else if (equipotential.type === 'constant') {
+function equipotentialValue(equipotential, equipotentialIndex, dataArray, previousValueArray) {
+   if (equipotential.type === 'constant') {
       // return equipotential.name === '>1' ? true : false
       return equipotential.cvalue === 1 ? true : equipotential.cvalue === 0 ? false : null
 
@@ -746,6 +737,7 @@ function initTest() {
    isTestRunning.value = false
    // (re)initialize equipotentials
    initializeEquipotentials(module.value);
+   displayedValues.value = currentValues.slice()
    // load memory
    if (selectedTest.value.memory_contents) {
       try {
@@ -851,9 +843,9 @@ function executeLine(line) {
          }
          let value = command.value === '0' ? false : command.value === '1' ? true : null
          if (command.cmd === 'set') {
-            currentValues.value[equipotentialIndex] = value
+            currentValues[equipotentialIndex] = value
          } else if (command.cmd === 'check') {
-            let currentValue = currentValues.value[equipotentialIndex]
+            let currentValue = currentValues[equipotentialIndex]
             if (currentValue !== value) {
                return `Attendu ${signalName} = ${command.value}`
             }
@@ -872,9 +864,9 @@ function executeLine(line) {
             let i = command.signal.start - index
             let value = command.value[i] === '0' ? false : command.value[i] === '1' ? true : null
             if (command.cmd === 'set') {
-               currentValues.value[equipotentialIndex] = value
+               currentValues[equipotentialIndex] = value
             } else if (command.cmd === 'check') {
-               let currentValue = currentValues.value[equipotentialIndex]
+               let currentValue = currentValues[equipotentialIndex]
                if (currentValue !== value) {
                   return `Attendu ${signalName} = ${command.value[i]}`
                }
