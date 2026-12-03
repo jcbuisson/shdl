@@ -151,6 +151,8 @@ const message = ref({})
 
 let subscription
 let subscription2
+let analysisInput
+let failedDependency
 
 const currentDocument = ref()
 
@@ -160,6 +162,13 @@ const mutex = new Mutex()
 let documents = []
 
 async function displayDocument(doc) {
+   if (doc?.type === 'shdl') {
+      analyzeSHDLDocument(doc)
+   } else {
+      subscription2?.unsubscribe()
+      analysisInput = undefined
+      failedDependency = undefined
+   }
    if (!doc) return
    // handle document content change
    const isNewDocument = !currentDocument.value || currentDocument.value.uid !== doc.uid
@@ -201,10 +210,6 @@ async function displayDocument(doc) {
          currentDocument.value = { ...currentDocument.value, ...doc }
       }
    }
-
-   if (doc.type === 'shdl') {
-      analyzeSHDLDocument(doc)
-   }
 }
 
 subscription = userDocuments$({ user_uid: props.user_uid }).subscribe(rows => {
@@ -222,9 +227,6 @@ onUnmounted(() => {
 })
 
 async function onTextChange(text) {
-   if (currentDocument.value.type === 'shdl') {
-      analyzeSHDLDocumentDebounced(currentDocument.value)
-   }
    // save document
    await updateUserDocument(props.document_uid, {
       text,
@@ -265,11 +267,22 @@ function formatSHDL() {
    onTextChangeDebounced(newText)
 }
 
-const analyzeSHDLDocumentDebounced = useDebounceFn(analyzeSHDLDocument, 2000);
-
 // analyze SHDL module and extract its equipotentials
 function analyzeSHDLDocument(doc) {
+   if (analysisInput?.uid === doc.uid && analysisInput.name === doc.name) {
+      // The active stream already watches the root and its dependencies.
+      if (!subscription2.closed) return
+      // Retry a failed stream only when the root or the failing dependency changes.
+      const dependency = documents.find(candidate =>
+         candidate.type === 'shdl' && candidate.name === failedDependency.name)
+      if (analysisInput.text === doc.text &&
+          failedDependency.uid === dependency?.uid &&
+          failedDependency.text === dependency?.text) return
+   }
+
    if (subscription2) subscription2.unsubscribe()
+   analysisInput = { uid: doc.uid, name: doc.name, text: doc.text }
+   failedDependency = undefined
    // observe SHDL module and its submodules recursively from `doc` root and return an unordered list of module structures
    subscription2 = shdlDocumentParsing$(props.user_uid, doc.name).subscribe({
       next: async (syntaxStructureList) => {
@@ -318,6 +331,10 @@ function analyzeSHDLDocument(doc) {
       },
 
       error: err => {
+         const dependency = documents.find(candidate =>
+            candidate.type === 'shdl' && candidate.name === err.moduleName)
+         failedDependency = { name: err.moduleName, uid: dependency?.uid, text: dependency?.text }
+         analysisInput.text = documents.find(candidate => candidate.uid === analysisInput.uid)?.text
          console.log('err22', err)
          console.log('loc', err.getModuleName)
          displayErrorMessageSHDL(err, doc.name)

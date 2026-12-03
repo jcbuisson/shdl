@@ -1,5 +1,5 @@
 import { Observable, from, map, of, merge, combineLatest, throwError } from 'rxjs'
-import { mergeMap, switchMap, scan, tap, catchError, filter, shareReplay } from 'rxjs/operators'
+import { mergeMap, switchMap, scan, tap, catchError, distinctUntilChanged, filter, shareReplay } from 'rxjs/operators'
 
 import { useUser } from '/src/use/useUser'
 import { useUserTabRelation } from '/src/use/useUserTabRelation'
@@ -259,9 +259,12 @@ export function useBusinessObservables(app) {
    // Emit a list of their structures, the first element being the structure of the root module
    function shdlDocumentParsing$(user_uid, name, checked=[]) {
       return userDocuments$({ user_uid, name, type: 'shdl' }).pipe(
+         map(documents => documents[0]),
+         distinctUntilChanged((previous, current) =>
+            previous?.uid === current?.uid && previous?.name === current?.name && previous?.text === current?.text
+         ),
          // parse root document
-         map(documents => {
-            const document = documents[0]
+         map(document => {
             if (!document) {
                throw new SHDLError(`module '${name}' not found`, null, name, null)
             }
@@ -282,6 +285,7 @@ export function useBusinessObservables(app) {
          // recursively parse submodules
          switchMap(({ document, structure, submoduleNames }) => {
             const observableList = []
+            const checkedForEmission = [...checked]
             structure.document_uid = document.uid
             structure.document_name = document.name
             for (const submoduleName of submoduleNames) {
@@ -289,8 +293,8 @@ export function useBusinessObservables(app) {
                   throw new SHDLError(`circularity issue with module '${submoduleName}'`, document.uid, submoduleName, null)
                }
                try {
-                  observableList.push(shdlDocumentParsing$(user_uid, submoduleName, checked))
-                  checked.push(submoduleName)
+                  observableList.push(shdlDocumentParsing$(user_uid, submoduleName, checkedForEmission))
+                  checkedForEmission.push(submoduleName)
                } catch(err) {
                   throw new SHDLError(err.message, document.uid, submoduleName, err.location)
                }
