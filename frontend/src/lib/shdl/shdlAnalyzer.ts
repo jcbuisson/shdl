@@ -738,20 +738,18 @@ export async function checkModuleMap(moduleMap) {
    // or have type = null and are present in parameters as inputs
    // For each equipotential, set their I/O status
    function checkIOStatus(module) {
-      // check that all parameters are present in module.equipotentials
+      // Include unused parameters as inputs.
       for (let i = 0; i < module.structure.params.length; i++) {
          let parameter = module.structure.params[i]
          let paramArity = parameterArity(parameter)
          for (let j = 0; j < paramArity; j++) {
             let signalName = parameterNameAtIndex(parameter, j)
-            let equipotentialIndex = module.equipotentials["__" + signalName]
-            if (equipotentialIndex === undefined) {
-               return {
-                  message: `unused parameter ${signalName}`,
-                  location: parameter.location
-               }
-            }
+            const equipotentialIndex = module.equipotentials["__" + signalName]
             let equipotential = module.equipotentials[equipotentialIndex]
+            if (equipotential === undefined) {
+               equipotential = createEquipotential(signalName, module.equipotentials)
+               equipotential.type = null
+            }
             if (equipotential.type === null) {
                equipotential.isInput = true
                equipotential.isOutput = false
