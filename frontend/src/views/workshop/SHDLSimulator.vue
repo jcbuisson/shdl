@@ -144,7 +144,7 @@ import { useUserSHDLTestRelation } from '/src/use/useUserSHDLTestRelation'
 import { useBusinessObservables } from '/src/use/useBusinessObservables'
 import { availableSlotTests } from '/src/lib/availableSlotTests.js'
 
-import { peg$parse as testLineParse } from '/src/lib/shdl/shdl_test_line_parser.js'
+import { compileTest, stepProgram } from '/src/lib/shdl/testProgram.js'
 import { useObservable } from '@vueuse/rxjs'
 
 const { module$ } = useSHDLModule()
@@ -749,7 +749,7 @@ function initTest() {
       }
    }
    // load statements
-   testStatementList.value = selectedTest.value.test_statements ? selectedTest.value.test_statements.split(/\r?\n/) : [];
+   testStatementList.value = selectedTest.value.test_statements ? compileTest(testTextLines.value) : [];
    testStatusCode.value = 0
    testCurrentLineNo.value = 0
 }
@@ -758,8 +758,7 @@ async function stepTest() {
    if (!selectedTest.value || testStatusCode.value >= 2) return
 
    // execute current line
-   const currentStatement = testStatementList.value[testCurrentLineNo.value]
-   let error = executeLine(currentStatement)
+   let { next, error } = stepProgram(testStatementList.value, testCurrentLineNo.value, equipotentials.value, currentValues)
 
    if (!error) {
       // propagate changes
@@ -792,9 +791,9 @@ async function stepTest() {
          }
       }
    } else {
-      if (testCurrentLineNo.value < testStatementList.value.length - 1) {
+      if (next < testStatementList.value.length) {
          // test is not over yet
-         testCurrentLineNo.value += 1
+         testCurrentLineNo.value = next
       } else {
          // test is over: success!
          testStatusCode.value = 2
@@ -823,59 +822,6 @@ async function stepTest() {
             }
          }
       }
-   }
-}
-
-function executeLine(line) {
-   if (!line || line.trim().length === 0) return ''
-   try {
-      // parse line
-      let command = testLineParse(line)
-      if (command.cmd === 'comment') return ''
-      if (command.signal.type === 'scalar') {
-         if (command.value.length !== 1) {
-            return "Erreur d'arité"
-         }
-         let signalName = command.signal.name
-         let equipotentialIndex = equipotentials.value["__" + signalName]
-         if (equipotentialIndex === undefined) {
-            return `Nom de signal inconnu : ${signalName}`
-         }
-         let value = command.value === '0' ? false : command.value === '1' ? true : null
-         if (command.cmd === 'set') {
-            currentValues[equipotentialIndex] = value
-         } else if (command.cmd === 'check') {
-            let currentValue = currentValues[equipotentialIndex]
-            if (currentValue !== value) {
-               return `Attendu ${signalName} = ${command.value}`
-            }
-         }
-      } if (command.signal.type === 'vector') {
-         let vectorSize = command.signal.start - command.signal.stop + 1
-         if (vectorSize !== command.value.length) {
-            return "Erreur d'arité"
-         }
-         for (let index = command.signal.start; index >= command.signal.stop; index--) {
-            let signalName = `${command.signal.name}[${index}]`
-            let equipotentialIndex = equipotentials.value["__" + signalName]
-            if (equipotentialIndex === undefined) {
-               return `Nom de" signal inconnu : ${signalName}`
-            }
-            let i = command.signal.start - index
-            let value = command.value[i] === '0' ? false : command.value[i] === '1' ? true : null
-            if (command.cmd === 'set') {
-               currentValues[equipotentialIndex] = value
-            } else if (command.cmd === 'check') {
-               let currentValue = currentValues[equipotentialIndex]
-               if (currentValue !== value) {
-                  return `Attendu ${signalName} = ${command.value[i]}`
-               }
-            }
-         }
-      }
-      return ''
-   } catch(err) {
-      return "*** erreur de syntaxe ***"
    }
 }
 
