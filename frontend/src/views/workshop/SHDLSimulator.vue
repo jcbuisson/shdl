@@ -28,7 +28,7 @@
          ></v-select>
       </div>
 
-      <div v-if="memoryInstances.length" class="px-4 py-2">
+      <div v-if="!selectedTest && memoryInstances.length" class="px-4 py-2">
          <div v-for="(memory, index) in memoryInstances" :key="index" class="text-caption">
             Bloc {{ index + 1 }} : {{ memory[0].type === 'rom' ? 'ROM' : 'RAM' }},
             adresses sur {{ memory[0].addrs.length }} bits, données sur {{ memory.length }} bits
